@@ -5,6 +5,16 @@
 
 关键词：`拼多多 A9` · `LLM_` 热点 · `192.168.9.252:20190` · `PPRPC` · `Linklemo` · `XCThings` · `BK7252N` · `局域网` · `不联网` · `旧手机改造`
 
+## 0. 产品外观（拼多多同款）
+
+| 商品主图 | 拼多多商品页 |
+|---|---|
+| ![A9 摄像头外观](docs/images/a9-camera.jpg) | ![拼多多 A9 商品页](docs/images/pdd-listing.jpg) |
+
+- 拼多多商品标题：**“A9摄像头高清WIFI可远程摄像头监控家用A9摄像机”**，页面显示大促价约 **¥11.78** 起（常被称作“PDD A9”“A9 小摄像头”）。
+- 外观特征：黑色小圆筒机身 + 万向底座，顶部为镜头，机身侧面有 **`MODE`** 和 **`ON/OFF`** 两个实体按键（商品图里按键文字是倒置的，即图里那台是倒着拍的；以你手上实物为准）。
+- 注意：拼多多上叫“A9”的摄像头不止一种方案，**外观长得像不代表一定是本方案适用的 PPRPC 版**，请以下面第 1 节的网络特征为准来最终确认。
+
 ---
 
 ## 1. 先确认：你的摄像头是不是这一款
@@ -74,7 +84,11 @@
 pdd-a9-local-console/
 ├─ README.md                 ← 你正在看的文件
 ├─ DESIGN.md                 ← 整体设计思路（选型、协议、踩坑、改进方向）
-├─ docs/protocol-notes.md    ← PPRPC 协议要点整理（发现/认证/取流/控制指令）
+├─ docs/
+│  ├─ protocol-notes.md      ← PPRPC 协议要点整理（发现/认证/取流/控制指令）
+│  └─ images/
+│     ├─ a9-camera.jpg       ← 产品主图
+│     └─ pdd-listing.jpg     ← 拼多多商品页截图
 ├─ android/                  ← 「A9 控制台」安卓 App 源码（推荐）
 │  ├─ AndroidManifest.xml
 │  ├─ build.py               ← 不用 Gradle：aapt2 + javac + d8 + zipalign + apksigner
