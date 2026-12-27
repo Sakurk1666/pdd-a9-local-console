@@ -1,0 +1,23 @@
+# build outputs
+android/build/
+*.apk
+
+# python
+__pycache__/
+*.pyc
+
+# third-party clone / vendor
+vendor/
+
+# runtime data
+recordings/
+snapshots/
+*.log
+*.mjpg
+*.jpg
+*.pcm
+*.wav
+*.alaw
+
+# local
+.env
