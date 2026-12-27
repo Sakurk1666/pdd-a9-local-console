@@ -19,5 +19,9 @@ snapshots/
 *.wav
 *.alaw
 
+# docs images (keep)
+!docs/images/*.jpg
+!docs/images/*.png
+
 # local
 .env
