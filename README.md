@@ -3,7 +3,15 @@
 > 拼多多上几十块钱的 **A9 小摄像头**，不用厂商 App、不连外网、不上云，
 > 用一台常插电的旧安卓手机当本地服务器，手机浏览器就能看实时画面、听声音、拍照、录像。
 
-关键词：`拼多多 A9` · `LLM_` 热点 · `192.168.9.252:20190` · `PPRPC` · `Linklemo` · `XCThings` · `BK7252N` · `局域网` · `不联网` · `旧手机改造`
+## 搜索关键词 / Keywords
+
+方便同样在找这款摄像头本地化方案的人搜到。**本项目对应的就是拼多多十几块钱的 A9 小摄像头里 `PPRPC / 20190` 这一支**，不是 PPPP 版 A9，也不是 Naxclow V720：
+
+- **中文**：拼多多 A9 摄像头、PDD A9、A9 小摄像头、A9 监控摄像头、A9 摄像机、免厂商 App、不联网摄像头、局域网摄像头、旧手机改造、本地录像
+- **型号 / 丝印**：`INO-A9-V2.8`、`INNO-IPC-48N-V2.5`、`Linklemo HWA9`、`LLM_` 热点（`LLM_00A9_…` / `LLM_Y0A9_…`）、App 包名 `com.xcthings.fchan`
+- **协议 / 芯片**：`PPRPC`、`avsdk`、`XC Things` / `XCThings`、TCP + UDP `20190`、`BK7252N`（Beken）、MJPEG、G.711 A-law
+- **English**：PDD A9 camera, cheap A9 WiFi camera, A9 mini camera, Linklemo camera, XCThings camera, PPRPC protocol, port 20190, LLM_ hotspot, BK7252N, local MJPEG stream, no cloud, offline camera, LAN only
+- **同协议公开项目**：`Yeti47/cheap-shot`、`IvanFogel/ino-a9-local-bridge`、`zkiiito/A9`、`fusetim/insecurity-camera-tools`
 
 ## 0. 产品外观（拼多多同款）
 
@@ -23,9 +31,10 @@
 
 | 特征 | 本方案对应的 A9 |
 |---|---|
-| 开机后的 Wi-Fi 热点名 | `LLM_` 开头（例如 `LLM_Y0A9_1DE655`），默认密码常见 `12345678` |
-| 摄像头地址 / 端口 | `192.168.9.252`，TCP + UDP `20190` |
+| 开机后的 Wi-Fi 热点名 | `LLM_` 开头（例如 `LLM_Y0A9_1DE655`、社区里的 `LLM_00A9_0AC564`），默认密码常见 `12345678` |
+| 摄像头地址 / 端口 | `192.168.9.252`，TCP + UDP `20190`；协议是 XC Things 的 `pprpc` / `avsdk`，不是 PPPP |
 | 厂商 App | Linklemo / XCThings（包名 `com.xcthings.fchan`） |
+| 型号 / PCB 丝印 | 社区已确认：`INO-A9-V2.8`（Linklemo）、`INNO-IPC-48N-V2.5`（Linklemo HWA9）；拼多多商品页只写“A9摄像头” |
 | 芯片 / 画面 | Beken BK7252N，640×480 MJPEG 约 10fps，声音 8 kHz G.711 A-law |
 
 **不是这一款**：热点名是 `FTYC…` / `DGOK…` / `PTZA…`（PPPP 协议），或者 `Nax_…`（Naxclow V720），或者摄像头能开 RTSP/ONVIF（iCam365 系）。文末有这几类的对应项目。
