@@ -310,7 +310,7 @@ curl -s -H "Cookie: a9auth=$TOK" http://<SERVER_IP>:<PUBLIC_PORT>/a9/api/status
 
 2. **HTTPS**：有域名后给站点配证书（443 已放行），入口改 `https://<domain>/a9/`；纯 IP 只能自签会弹红警告。
 3. **改回强口令**或改成一次性/按需开隧道。
-4. 若日后想让手机完全不依赖电脑：按原文档方案二（手机插流量卡 + 手机跑 frpc/Termux），但服务器 7000 仍未放行，需先改安全组。
+4. 若日后想让手机完全不依赖电脑：推荐按 [`MOBILE-DATA-TUNNEL.md`](MOBILE-DATA-TUNNEL.md) 在 App 内嵌 SSH 反向隧道（手机插流量卡，走蜂窝数据；复用现有 22 端口与 Nginx `/a9/`，无需放行 7000）。原文档方案二（Termux + frpc）仅作 M1 快速验证参考。
 
 ---
 
