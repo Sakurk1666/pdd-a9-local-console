@@ -134,9 +134,7 @@ pdd-a9-local-console/
 └─ tools/                    ← 辅助脚本
    ├─ migrate.py             ← 通过 WifiSet(2602) 把摄像头从热点模式切到指定 Wi-Fi（配网；不推荐日常用）
    ├─ app_lan_check.py       ← 模拟“第二台设备”连热点访问旧手机控制台，自检用
-   ├─ set_static_ip.py       ← 用 adb 帮旧手机填静态 IP（LineageOS 界面自动点）
-   ├─ usb_gateway.py         ← 可选：电脑 8080 → adb forward 18080 → 手机 8080 的 TCP 网关（frp 方案的旧写法）
-   └─ allow-8080.cmd         ← 可选：以管理员身份放行 Windows 防火墙 8080 入站
+   └─ set_static_ip.py       ← 用 adb 帮旧手机填静态 IP（LineageOS 界面自动点）
 ```
 
 ---

@@ -63,7 +63,7 @@
 | T2 | 手机蜂窝数据 | 无 SIM，OUT_OF_SERVICE | 不能走移动数据 |
 | T3 | USB 反向共享（电脑→手机供网） | Android 原生无此开关（仅手机→电脑）；第三方如 gnirehtet 需手机装 VPN App，且外网入站仍需电脑入口 | 对"直接访问手机地址"无帮助 |
 | T4 | 校园网内设备互访 | 旧手机连校园网后访问电脑 8080 → `nc: Timeout`（同 `10.162.0.0/16`） | **校园网客户端隔离**，不能靠"电脑 IP:8080"给同网设备访问 |
-| T5 | Windows 防火墙 | 公用网络默认拦截入站；已通过改用已有放行规则的 Python312 运行网关绕过；如需正式放行，运行 `tools/allow-8080.cmd`（需管理员） | 校园网隔离才是 T4 主因，防火墙同为本机潜在拦截项 |
+| T5 | Windows 防火墙 | 公用网络默认拦截入站；早期曾用已有放行规则的 Python 跑临时网关绕过 | 现方案（SSH 反向隧道）只走本地回环，不监听电脑对外端口，不再需要防火墙规则 |
 | T6 | adb forward 持久性 | USB 重插/电脑重启后需重新 `adb forward`；本机 IP 由校园网 DHCP 分配可能变化 | 需守护/自启动，见第 8 节 |
 | T7 | 手机端稳定性 | 覆盖安装/重启后需重新连热点、App 需保活；热点静态 IP `192.168.9.50` 当前保持 | 需充电常驻与保活策略 |
 
@@ -136,7 +136,7 @@
 1. 用户提供：公网服务器 IP、SSH 登录方式（建议密钥）、可开放端口、是否已有域名/证书。
 2. 服务器：安装 `frps`（systemd），配置 `frps.toml`（token/TLS、端口），防火墙放行 `7000` 与对外端口（HTTPS 代理建议 443）。
 3. 电脑：下载 `frpc` 匹配版本，配置 `frpc.toml` 指向服务器，映射 `localPort = 18080`（或 8080）；安装为 Windows 服务。
-4. 电脑：adb forward 守护 + 现有 Python 网关（`tools/usb_gateway.py`）开机自启。
+4. 电脑：adb forward 守护 + SSH 反向隧道（或 frpc）开机自启（原 Python 网关已弃用，最终请以 `PUBLIC-ACCESS-IMPLEMENTED.md` 为准）。
 5. 加固：改 App 口令、加 HTTPS（Nginx/Caddy 反代 frp 的 HTTP 端口或 frp https 代理）、限制暴露端口、测试失败重连。
 6. 验证：外网（手机流量）访问 `https://<域名或IP>:<端口>` 登录 → 实时画面/云台/录像/下载；断开 USB、重启电脑后自动恢复验证。
 
@@ -157,9 +157,7 @@
 ## 10. 关键文件与命令
 
 - App 源码：`android/src/com/a9/console/WebServer.java`（8080、口令 `PASSWORD`、鉴权 Cookie）
-- USB 网关脚本：`tools/usb_gateway.py`（`0.0.0.0:8080 → 127.0.0.1:18080`）
-- 防火墙放行（可选，管理员）：`tools/allow-8080.cmd`
-- 端口映射：`adb forward tcp:18080 tcp:8080`
+- 端口映射与隧道：`adb forward tcp:8080 tcp:8080`（+ SSH `-R` 或 frpc，见 `PUBLIC-ACCESS-IMPLEMENTED.md`）
 - 状态检查：`curl http://127.0.0.1:8080/api/status`（需登录 Cookie）
 - 手机热点：`LLM_Y0A9_1DE655` / 口令 `12345678`，手机固定 IP `192.168.9.50`
 - 摄像头：`192.168.9.252:20190`（PPRPC）

@@ -34,9 +34,11 @@
 旧手机 App（静态 IP 192.168.9.50）
    ├─ Pprpc.java     协议编解码、AES、发现、AV 包头解密、MJPEG 分片重组、A-law 解码表
    ├─ CameraClient   会话状态机、500ms 心跳、断线重连、状态统计、录像写文件、音频环形缓冲
-   ├─ WebServer      8080 端口 HTTP/1.1 服务，每连接一个线程
+   ├─ WebServer      8080 端口 HTTP/1.1 服务，每连接一个线程；内置登录口令与 Cookie 鉴权
+   ├─ PublicStore    录像/快照写入公共目录 Download/A9Console（Android 10+ 走 MediaStore）
+   ├─ Mp4Converter   停止录像后把 MJPG 转成 MP4（MediaCodec H.264 + MediaMuxer）
    ├─ A9Service      前台服务（connectedDevice）、通知显示访问地址、WakeLock + WiFiLock、每 3 秒刷新绑定的 Wi-Fi 网络
-   ├─ MainActivity   全屏 WebView 打开 http://127.0.0.1:8080/
+   ├─ MainActivity   全屏 WebView 打开 http://127.0.0.1:8080/（含下载桥 A9Native）
    └─ BootReceiver   开机 / 升级后自动拉起服务
    ▼
 主手机浏览器 http://192.168.9.50:8080/
@@ -71,7 +73,8 @@ UDP 发现  ──► did, lsign（设备序列号、登录凭据）
 - **socket 绑定无外网 Wi-Fi**：Android 在 Wi-Fi 无互联网时，普通 socket 直接 `ENETUNREACH`。`A9Service` 每 3 秒通过 `ConnectivityManager.getAllNetworks()` 找到地址在 `192.168.9.*` 的 Wi-Fi `Network`，赋给 `CameraClient.wifiNetwork`，UDP 发现和 TCP 连接都用 `network.bindSocket()`。
 - **无 Gradle 构建**：只有一个 APK 的小工程，用 SDK 自带工具链即可：`aapt2 compile/link → javac -source 8 -target 8 → d8 → 把 classes.dex 塞进 APK → zipalign -p 4 → apksigner`（debug keystore）。`android/build.py` 自动完成，产物 `android/build/a9-console.apk`。
 - **45 秒帧超时**：发夜间模式/校时指令后摄像头有时会断开重连，10 秒超时会误报；放宽到 45 秒让重连接管。
-- **录像格式**：直接按帧追加 JPEG 到 `files/recordings/rec-yyyyMMdd-HHmmss.mjpg`，下载后 VLC/ffmpeg 可播，无需转封装。
+- **录像与导出**：录制时逐帧 JPEG 写入公共目录 `Download/A9Console/rec-*.mjpg`；停止后 `Mp4Converter` 用 MediaCodec（软件 H.264）+ MediaMuxer 自动转成 `rec-*.mp4` 并删除原 MJPG；网页“下载”按钮通过 `A9Native.saveToDownloads` 再复制一份到手机公共 Download 目录。
+- **访问口令**：`WebServer.PASSWORD` 默认演示值 `12345678`，登录成功后下发 `a9auth` Cookie（`HttpOnly; SameSite=Lax`）；公网暴露前必须改为强口令并重新构建 APK。
 - **音频**：G.711 A-law → PCM16 查找表解码，写入 64 KB 环形缓冲；`/audio.pcm` 长连接持续吐出，页面用 Web Audio 播放。无外网也能工作。
 
 ## 6. PC 版（console.py）
@@ -95,10 +98,10 @@ UDP 发现  ──► did, lsign（设备序列号、登录凭据）
 
 1. **旧手机掉线后不自动重连**：Android 会把无互联网的 `LLM_...` 网络记为 `NETWORK_SELECTION_DISABLED_NO_INTERNET_PERMANENT`。目前靠手动点一下热点恢复。改进方向：App 检测到 Wi-Fi 断开时尝试 `WifiManager.enableNetwork(netId, true)` 或改用 `WifiNetworkSuggestion` 接管。
 2. **第二台设备加入摄像头热点时旧手机曾被踢**：日志显示旧手机自己的 Wi-Fi 被本地关闭一瞬（`CTRL-EVENT-DISCONNECTED ... locally_generated=1`），随后因第 1 条不回来。需要更多路由器侧抓包确认是摄像头 AP 行为还是旧手机驱动/省电策略。
-3. **HTTP 无鉴权**：局域网内谁都能看。后续可加 Basic Auth 或随机 token。
+3. **公网暴露安全**：局域网内已有登录口令，但页面与视频仍为 HTTP 明文，且默认口令是演示值。长期或公网暴露前必须改强口令、尽量上 HTTPS，并参考 `docs/PUBLIC-ACCESS-*`；不需要远程访问时停掉隧道最安全。
 4. **配网没有做进 App**：`tools/migrate.py` 已有 `WifiSet(2602)` 的可跑通实现，可移植进 App 加一个“连接路由器”按钮（但按设计，摄像头当 station 时很卡，不推荐）。
 5. **单摄像头**：一个 App 只桥接一台；多台需要多台旧手机，或改造为多会话管理（受摄像头单会话限制，只能轮询）。
 
 ## 9. 安全边界
 
-本方案假设运行环境是**摄像头自带的封闭热点**：不接外网、只有自己的设备加入。它不提供传输加密（HTTP 明文）、不提供访问控制。不要把热点密码给外人，不要把这个热点桥接到家里主网络。
+本方案默认假设运行环境是**摄像头自带的封闭热点**：不接外网、只有自己的设备加入。App 现已带登录口令（`WebServer.PASSWORD`），但**不提供传输加密（HTTP 明文）**；如果要按 `docs/PUBLIC-ACCESS-IMPLEMENTED.md` 做公网访问，必须改强口令并加 HTTPS（有域名时），不要把热点密码给外人，也不要把这个热点桥接到主网络。
