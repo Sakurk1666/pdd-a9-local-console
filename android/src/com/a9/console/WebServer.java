@@ -27,10 +27,18 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.HashSet;
+import java.util.Set;
 
 /** Small HTTP/1.1 server exposing the same endpoints as console.py. */
 final class WebServer {
     static final int PORT = 8080;
+    /**
+     * Demo access password only. CHANGE THIS before exposing the console to a public network
+     * (set your own password, rebuild with: python android/build.py).
+     */
+    static final String PASSWORD = "12345678";
+    final String authToken = new String(Pprpc.md5Hex(("a9:" + PASSWORD).getBytes(StandardCharsets.UTF_8)), StandardCharsets.US_ASCII);
     final CameraClient client;
     final Context ctx;
     byte[] pageBytes;
@@ -107,18 +115,38 @@ final class WebServer {
                 if (i > 0) headers.put(h.substring(0, i).trim().toLowerCase(Locale.US), h.substring(i + 1).trim());
             }
             String cl = headers.get("content-length");
+            ByteArrayOutputStream bodyBuf = new ByteArrayOutputStream();
             if (cl != null) {
                 try {
                     int n = Integer.parseInt(cl.trim());
-                    for (int i = 0; i < n; i++) if (in.read() < 0) break;
+                    for (int i = 0; i < n; i++) {
+                        int b = in.read();
+                        if (b < 0) break;
+                        if (bodyBuf.size() < 4096) bodyBuf.write(b);
+                    }
                 } catch (Exception ignored) {}
             }
             String path = target, query = "";
             int qi = target.indexOf('?');
             if (qi >= 0) { path = target.substring(0, qi); query = target.substring(qi + 1); }
             Map<String, String> qs = parseQuery(query);
+            String cookie = headers.get("cookie");
+            boolean authed = cookie != null && cookie.contains("a9auth=" + authToken);
+            boolean publicPath = path.equals("/login") || path.equals("/api/login")
+                    || path.equals("/icon.svg") || path.equals("/manifest.webmanifest");
+            if (!authed && !publicPath) {
+                if (method.equals("GET") && !path.startsWith("/api/") && !path.equals("/stream.mjpeg")
+                        && !path.equals("/audio.pcm") && !path.startsWith("/snapshots/")
+                        && !path.startsWith("/rec/") && !path.equals("/snapshot.jpg")) {
+                    redirect(out, "/login", null);
+                } else {
+                    sendJson(out, 401, "{\"ok\":false,\"error\":\"unauthorized\"}");
+                }
+                out.flush();
+                return;
+            }
             if (method.equals("GET")) doGet(path, qs, out);
-            else if (method.equals("POST")) doPost(path, qs, out);
+            else if (method.equals("POST")) doPost(path, qs, bodyBuf.toString("UTF-8"), out);
             else sendJson(out, 405, "{\"ok\":false,\"error\":\"method not allowed\"}");
             try { out.flush(); } catch (IOException ignored) {}
         } catch (Throwable e) {
@@ -155,7 +183,9 @@ final class WebServer {
 
     // ---------------- GET ----------------
     private void doGet(String path, Map<String, String> qs, OutputStream out) throws IOException {
-        if (path.equals("/")) {
+        if (path.equals("/login")) {
+            send(out, 200, "text/html; charset=utf-8", loginPage(qs.containsKey("e")).getBytes(StandardCharsets.UTF_8), null);
+        } else if (path.equals("/")) {
             send(out, 200, "text/html; charset=utf-8", pageBytes, null);
         } else if (path.equals("/snapshot.jpg")) {
             byte[] jpeg = client.latestJpeg;
@@ -199,21 +229,41 @@ final class WebServer {
                 client.streamAudio(out);
             } catch (IOException ignored) {
             }
+        } else if (path.equals("/api/convert")) {
+            String name = baseName(qs.getOrDefault("name", ""));
+            if (!name.startsWith("rec-") || !name.endsWith(".mjpg")) {
+                sendJson(out, 400, "{\"ok\":false,\"error\":\"bad name\"}");
+            } else {
+                client.convertRecordingToMp4(name);
+                String mp4 = name.substring(0, name.length() - 5) + ".mp4";
+                PublicStore.Item it = PublicStore.find(ctx, mp4);
+                sendJson(out, 200, "{\"ok\":" + (it != null) + ",\"name\":\"" + esc(mp4) + "\",\"size\":" + (it == null ? 0 : it.size) + "}");
+            }
         } else if (path.equals("/api/status")) {
             sendJson(out, 200, statusJson());
         } else if (path.equals("/api/snapshots")) {
             sendJson(out, 200, fileListJson(client.snapDir, null, 24, "items"));
         } else if (path.equals("/api/recordings")) {
-            sendJson(out, 200, fileListJson(client.recDir, ".mjpg", 1000, "items"));
+            sendJson(out, 200, recordingsJson());
         } else if (path.startsWith("/rec/")) {
             String name = baseName(path.substring("/rec/".length()));
-            File fp = new File(client.recDir, name);
-            if (name.isEmpty() || !name.endsWith(".mjpg") || !fp.isFile()) {
-                sendJson(out, 404, "{\"ok\":false,\"error\":\"not found\"}");
+            boolean isMp4 = name.endsWith(".mp4");
+            boolean valid = !name.isEmpty() && (isMp4 || name.endsWith(".mjpg")) && name.indexOf('/') < 0 && name.indexOf('\\') < 0;
+            String mime = isMp4 ? "video/mp4" : "video/x-motion-jpeg";
+            Map<String, String> extra = new HashMap<>();
+            extra.put("Content-Disposition", "attachment; filename=\"" + name + "\"");
+            PublicStore.Item item = valid ? PublicStore.find(ctx, name) : null;
+            if (item != null && item.size > 0) {
+                try (InputStream is = PublicStore.openIn(ctx, item)) {
+                    sendStream(out, 200, mime, item.size, is, extra);
+                }
             } else {
-                Map<String, String> extra = new HashMap<>();
-                extra.put("Content-Disposition", "attachment; filename=\"" + name + "\"");
-                send(out, 200, "video/x-motion-jpeg", readFile(fp), extra);
+                File fp = new File(client.recDir, name);
+                if (!valid || !fp.isFile()) {
+                    sendJson(out, 404, "{\"ok\":false,\"error\":\"not found\"}");
+                } else {
+                    send(out, 200, mime, readFile(fp), extra);
+                }
             }
         } else if (path.equals("/api/camtime")) {
             try {
@@ -265,13 +315,49 @@ final class WebServer {
         sb.append(",\"audio_kbps\":").append(num(client.audioKbps, 0));
         sb.append(",\"lan_ip\":\"").append(esc(lan == null ? "" : lan)).append("\"");
         sb.append(",\"port\":").append(PORT);
-        sb.append(",\"recordings_dir\":\"").append(esc(client.recDir.getAbsolutePath())).append("\"}");
+        sb.append(",\"recordings_dir\":\"").append(PublicStore.DISPLAY_DIR).append("\"}");
         return sb.toString();
     }
 
     private static String num(double v, int decimals) {
         if (Double.isNaN(v) || Double.isInfinite(v)) v = 0;
         return String.format(Locale.US, "%." + decimals + "f", v);
+    }
+
+    private String recordingsJson() {
+        List<PublicStore.Item> mp4s = PublicStore.list(ctx, "rec-", ".mp4", 1000);
+        List<PublicStore.Item> raw = PublicStore.list(ctx, "rec-", ".mjpg", 1000);
+        Set<String> haveMp4 = new HashSet<>();
+        for (PublicStore.Item it : mp4s) haveMp4.add(it.name.substring(0, it.name.length() - 4));
+        List<PublicStore.Item> list = new ArrayList<>(mp4s);
+        for (PublicStore.Item it : raw) {
+            String base = it.name.substring(0, it.name.length() - 5);
+            if (!haveMp4.contains(base)) list.add(it);
+        }
+        if (list.isEmpty()) {
+            // Before migration finishes (or if MediaStore is unavailable) fall back to app-private files.
+            List<File> files = new ArrayList<>();
+            File[] arr = client.recDir.listFiles();
+            if (arr != null) for (File f : arr) if (f.isFile() && f.length() > 0 && f.getName().endsWith(".mjpg")) files.add(f);
+            Collections.sort(files, (a, b) -> b.getName().compareTo(a.getName()));
+            StringBuilder sb = new StringBuilder("{\"ok\":true,\"dir\":\"" + esc(PublicStore.DISPLAY_DIR) + "\",\"items\":[");
+            int n = 0;
+            for (File f : files) {
+                if (n++ > 0) sb.append(',');
+                sb.append("{\"name\":\"").append(esc(f.getName())).append("\",\"size\":").append(f.length()).append('}');
+                if (n >= 1000) break;
+            }
+            sb.append("]}");
+            return sb.toString();
+        }
+        Collections.sort(list, (a, b) -> b.name.compareTo(a.name));
+        StringBuilder sb = new StringBuilder("{\"ok\":true,\"dir\":\"" + esc(PublicStore.DISPLAY_DIR) + "\",\"items\":[");
+        for (int i = 0; i < list.size(); i++) {
+            if (i > 0) sb.append(',');
+            sb.append("{\"name\":\"").append(esc(list.get(i).name)).append("\",\"size\":").append(list.get(i).size).append('}');
+        }
+        sb.append("]}");
+        return sb.toString();
     }
 
     private static String fileListJson(File dir, String suffix, int limit, String key) {
@@ -294,14 +380,27 @@ final class WebServer {
     }
 
     // ---------------- POST ----------------
-    private void doPost(String path, Map<String, String> qs, OutputStream out) throws IOException {
+    private void doPost(String path, Map<String, String> qs, String body, OutputStream out) throws IOException {
         try {
-            if (path.equals("/api/shot")) {
+            if (path.equals("/api/login")) {
+                String pw = qs.get("pw");
+                if (pw == null && body != null) pw = parseQuery(body).get("pw");
+                if (PASSWORD.equals(pw)) {
+                    redirect(out, "/", "a9auth=" + authToken + "; Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax");
+                } else {
+                    redirect(out, "/login?e=1", null);
+                }
+            } else if (path.equals("/api/shot")) {
                 byte[] jpeg = client.latestJpeg;
                 if (jpeg == null) { sendJson(out, 503, "{\"ok\":false,\"error\":\"还没有画面\"}"); return; }
                 client.snapDir.mkdirs();
                 String name = "shot-" + new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(new Date()) + ".jpg";
                 writeFile(new File(client.snapDir, name), jpeg);
+                try {
+                    if (PublicStore.find(ctx, name) == null) PublicStore.copyBytes(ctx, name, jpeg, "image/jpeg");
+                } catch (Exception e) {
+                    CameraClient.log("export snapshot failed: " + e);
+                }
                 sendJson(out, 200, "{\"ok\":true,\"name\":\"" + esc(name) + "\"}");
             } else if (path.equals("/api/record")) {
                 String action = qs.getOrDefault("action", "");
@@ -374,8 +473,50 @@ final class WebServer {
         return sb.toString();
     }
 
+    static void redirect(OutputStream out, String location, String setCookie) throws IOException {
+        StringBuilder h = new StringBuilder();
+        h.append("HTTP/1.1 302 Found\r\nLocation: ").append(location).append("\r\n");
+        if (setCookie != null) h.append("Set-Cookie: ").append(setCookie).append("\r\n");
+        h.append("Content-Length: 0\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n");
+        out.write(h.toString().getBytes(StandardCharsets.US_ASCII));
+        out.flush();
+    }
+
+    static String loginPage(boolean error) {
+        return "<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">"
+                + "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+                + "<title>A9 控制台 · 访问验证</title><style>"
+                + "html,body{height:100%;margin:0;background:#0b0d10;color:#e9edf2;font-family:-apple-system,'PingFang SC','Microsoft YaHei',sans-serif}"
+                + "body{display:flex;align-items:center;justify-content:center;padding:20px}"
+                + "form{width:100%;max-width:360px;background:#121821;border:1px solid #243141;border-radius:16px;padding:26px 22px}"
+                + "h1{font-size:19px;margin:0 0 6px}p{font-size:13px;color:#8fa0b3;margin:0 0 18px;line-height:1.6}"
+                + "input{width:100%;box-sizing:border-box;padding:12px 14px;border-radius:10px;border:1px solid #2c3d52;background:#0b1119;color:#fff;font-size:16px;outline:none}"
+                + "input:focus{border-color:#3b82f6}button{width:100%;margin-top:14px;padding:12px;border:0;border-radius:10px;background:#3b82f6;color:#fff;font-size:15px;font-weight:600}"
+                + ".err{color:#ff8b8b;font-size:13px;margin:10px 0 0}</style></head><body><form method=\"post\" action=\"/api/login\">"
+                + "<h1>A9 控制台</h1><p>请输入访问密码后继续。此页面只在本机热点内提供，不连接外网。</p>"
+                + "<input type=\"password\" name=\"pw\" placeholder=\"访问密码\" autofocus autocomplete=\"current-password\">"
+                + (error ? "<div class=\"err\">密码不对，请重试</div>" : "")
+                + "<button type=\"submit\">进入</button></form></body></html>";
+    }
+
     static void sendJson(OutputStream out, int code, String json) throws IOException {
         send(out, code, "application/json; charset=utf-8", json.getBytes(StandardCharsets.UTF_8), null);
+    }
+
+    static void sendStream(OutputStream out, int code, String ctype, long length, InputStream in, Map<String, String> extra) throws IOException {
+        StringBuilder h = new StringBuilder();
+        h.append("HTTP/1.1 ").append(code).append(code == 200 ? " OK\r\n" : " ERR\r\n");
+        h.append("Content-Type: ").append(ctype).append("\r\n");
+        h.append("Content-Length: ").append(length).append("\r\n");
+        h.append("Cache-Control: no-store\r\n");
+        if (extra != null) for (Map.Entry<String, String> e : extra.entrySet()) h.append(e.getKey()).append(": ").append(e.getValue()).append("\r\n");
+        h.append("Connection: close\r\n\r\n");
+        out.write(h.toString().getBytes(StandardCharsets.US_ASCII));
+        out.flush();
+        byte[] buf = new byte[32768];
+        int n;
+        while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+        out.flush();
     }
 
     static void send(OutputStream out, int code, String ctype, byte[] body, Map<String, String> extra) throws IOException {

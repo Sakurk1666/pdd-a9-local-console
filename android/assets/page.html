@@ -100,6 +100,7 @@ button.mini{padding:7px 10px;font-size:12.5px;border-radius:9px;flex:none}
       </div>
     </div>
     <div class="hint">画面固定 640×480 · 约 10fps（SD 卡已取出，摄像头不会再周期性卡住；录像改存旧手机）。摄像头自身不带时钟电池，断电或连不上网时时间会停在 2018 年，点“校准”可把时间写进去。</div>
+    <div class="hint">录像和快照自动保存在旧手机 <b>手机存储/Download/A9Console/</b>（文件管理器 → 下载 → A9Console）；录像停止后会自动转成 MP4，可随时查看或拷走。</div>
     <div class="hint">本页由旧手机“A9 控制台”提供：<span id="srvAddr">—</span></div>
   </section>
 
@@ -109,8 +110,9 @@ button.mini{padding:7px 10px;font-size:12.5px;border-radius:9px;flex:none}
   </section>
 
   <section class="card">
-    <h2>已保存录像 <span>MJPG，存在旧手机里，可下载播放</span></h2>
+    <h2>已保存录像 <span>MP4（H.264），自动存到 Download/A9Console/</span></h2>
     <div id="recs"><span class="empty">暂无</span></div>
+    <div class="hint" id="recPath">保存位置：手机存储/Download/A9Console/</div>
   </section>
 </main>
 
@@ -177,6 +179,7 @@ async function refresh(){
     $('btnRec').classList.toggle('on',!!s.recording);
     $('recLabel').textContent=s.recording?'停止录像':'录像';
     if(s.lan_ip) $('srvAddr').textContent='http://'+s.lan_ip+':'+(s.port||8080)+'/';
+    if(s.recordings_dir) $('recPath').textContent='保存位置：手机存储/'+s.recordings_dir+'/';
     if(!s.connected&&Date.now()-lastReload>5000){lastReload=Date.now();$('live').src='/stream.mjpeg?t='+Date.now();}
   }catch(e){
     $('dot').className='dot off';$('stats').textContent='服务未响应';
@@ -197,7 +200,7 @@ async function loadRecs(){
     const r=await api('/api/recordings');
     const el=$('recs');
     if(!r.items.length){el.innerHTML='<span class="empty">暂无</span>';return;}
-    el.innerHTML=r.items.map(x=>'<div class="file"><span class="fname">'+x.name+'</span><span class="fsize">'+fmtSize(x.size)+'</span><a class="dl" href="/rec/'+encodeURIComponent(x.name)+'" download>下载</a></div>').join('');
+    el.innerHTML=r.items.map(x=>'<div class="file"><span class="fname">'+x.name+'</span><span class="fsize">'+fmtSize(x.size)+'</span><a class="dl" href="/rec/'+encodeURIComponent(x.name)+'" download onclick="return dlFile(event,\''+x.name+'\')">下载</a></div>').join('');
   }catch(e){}
 }
 async function loadCamTime(){
@@ -205,6 +208,15 @@ async function loadCamTime(){
     const r=await api('/api/camtime');
     $('camTime').textContent=r.ok?fmtClock(r.epoch):'读取失败';
   }catch(e){$('camTime').textContent='—';}
+}
+
+function dlFile(ev,name){
+  if(window.A9Native && window.A9Native.saveToDownloads){
+    ev.preventDefault();
+    try{ toast(String(window.A9Native.saveToDownloads(name))); }catch(e){ toast('保存失败：'+e.message); }
+    return false;
+  }
+  return true;
 }
 
 /* ---------- actions ---------- */
@@ -223,8 +235,9 @@ $('btnRec').onclick=async()=>{
     const s=await api('/api/status');
     const a=s.recording?'stop':'start';
     const r=await api('/api/record?action='+a,{method:'POST'});
-    if(r.ok) toast(a==='start'?('开始录像：'+r.name):('已停止录像：'+(r.name||'')));
+    if(r.ok) toast(a==='start'?('开始录像：'+r.name):('已停止录像，正在后台转 MP4…'));
     else toast(r.error||'操作失败');
+    if(a==='stop'){let n=0;const tm=setInterval(()=>{loadRecs();if(++n>=40)clearInterval(tm);},1500);setTimeout(loadRecs,400);}
   }catch(e){toast('操作失败：'+e.message);}
   b.disabled=false;refresh();loadRecs();
 };

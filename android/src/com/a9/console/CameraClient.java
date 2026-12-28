@@ -1,11 +1,14 @@
 package com.a9.console;
 
+import android.content.Context;
+import android.net.Uri;
 import android.util.Log;
 
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -34,6 +37,7 @@ final class CameraClient {
     static final long FRAME_TIMEOUT_MS = 45000;
     static final int AUDIO_RING = 65536;
 
+    final Context appCtx;
     final File baseDir;
     final File snapDir;
     final File recDir;
@@ -69,17 +73,67 @@ final class CameraClient {
 
     // ---- recording
     final Object recLock = new Object();
+    final Object convLock = new Object();
     OutputStream recOut;
+    Uri recUri;
 
     // ---- frame stats
     final ArrayDeque<long[]> frameStats = new ArrayDeque<>();
 
     private volatile Session current;
 
-    CameraClient(File filesDir) {
-        baseDir = filesDir;
-        snapDir = new File(filesDir, "snapshots");
-        recDir = new File(filesDir, "recordings");
+    CameraClient(Context ctx) {
+        appCtx = ctx.getApplicationContext();
+        baseDir = appCtx.getFilesDir();
+        snapDir = new File(baseDir, "snapshots");
+        recDir = new File(baseDir, "recordings");
+        Thread mig = new Thread(this::migrateOldFiles, "A9-migrate");
+        mig.setDaemon(true);
+        mig.start();
+    }
+
+    /** Move recordings (and copy snapshots) made by older versions into Download/A9Console. */
+    private void migrateOldFiles() {
+        try {
+            for (PublicStore.Item it : PublicStore.list(appCtx, "rec-", null, 500)) {
+                if (it.size <= 0) {
+                    PublicStore.delete(appCtx, it.name);
+                    log("removed empty public recording: " + it.name);
+                }
+            }
+            File[] recs = recDir.listFiles();
+            if (recs != null) {
+                for (File f : recs) {
+                    if (!f.isFile() || !f.getName().endsWith(".mjpg")) continue;
+                    if (f.length() == 0) { f.delete(); continue; }
+                    if (PublicStore.find(appCtx, f.getName()) == null) {
+                        try {
+                            PublicStore.copyFile(appCtx, f, f.getName(), "video/x-motion-jpeg");
+                            log("migrated recording to " + PublicStore.DISPLAY_DIR + "/" + f.getName());
+                        } catch (Exception e) {
+                            log("migrate recording failed " + f.getName() + ": " + e);
+                            continue;
+                        }
+                    }
+                    f.delete();
+                }
+            }
+            File[] snaps = snapDir.listFiles();
+            if (snaps != null) {
+                for (File f : snaps) {
+                    if (!f.isFile() || !f.getName().endsWith(".jpg")) continue;
+                    if (PublicStore.find(appCtx, f.getName()) == null) {
+                        try {
+                            PublicStore.copyFile(appCtx, f, f.getName(), "image/jpeg");
+                        } catch (Exception e) {
+                            log("migrate snapshot failed " + f.getName() + ": " + e);
+                        }
+                    }
+                }
+            }
+        } catch (Throwable t) {
+            log("migrateOldFiles failed: " + t);
+        }
     }
 
     static short[] buildAlaw() {
@@ -233,15 +287,19 @@ final class CameraClient {
         synchronized (recLock) {
             if (recording) return recName;
             try {
-                recDir.mkdirs();
-                String name = "rec-" + new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(new Date()) + ".mjpg";
-                recOut = new BufferedOutputStream(new FileOutputStream(new File(recDir, name)));
+                String base = "rec-" + new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(new Date());
+                String name = base + ".mjpg";
+                if (PublicStore.find(appCtx, name) != null) name = base + "-" + (System.currentTimeMillis() % 1000) + ".mjpg";
+                recUri = PublicStore.create(appCtx, name, "video/x-motion-jpeg");
+                recOut = new BufferedOutputStream(PublicStore.openOut(appCtx, recUri), 65536);
                 recording = true;
                 recName = name;
-                log("recording start: " + name);
+                log("recording start: " + PublicStore.DISPLAY_DIR + "/" + name);
                 return name;
-            } catch (IOException e) {
+            } catch (Exception e) {
                 log("startRecord failed: " + e);
+                recOut = null;
+                recUri = null;
                 return null;
             }
         }
@@ -254,10 +312,78 @@ final class CameraClient {
                 try { recOut.close(); } catch (IOException ignored) {}
                 recOut = null;
             }
-            if (recording) log("recording stop: " + name);
+            if (recUri != null) {
+                PublicStore.finish(appCtx, recUri);
+                recUri = null;
+            }
+            String savedName = name;
+            if (savedName != null) {
+                PublicStore.Item saved = PublicStore.find(appCtx, savedName);
+                if (saved != null && saved.size <= 0) {
+                    PublicStore.delete(appCtx, savedName);
+                    log("empty recording removed: " + savedName);
+                    savedName = null;
+                }
+            }
+            if (recording) log("recording saved: " + PublicStore.DISPLAY_DIR + "/" + savedName);
             recording = false;
             recName = null;
-            return name;
+            final String rawName = savedName;
+            if (rawName != null) {
+                Thread t = new Thread(() -> convertRecordingToMp4(rawName), "A9-mp4");
+                t.setDaemon(true);
+                t.start();
+            }
+            return savedName;
+        }
+    }
+
+    /** Convert a raw .mjpg recording in public storage to a playable H.264 .mp4 and remove the raw file. */
+    void convertRecordingToMp4(String rawName) {
+        if (rawName == null || !rawName.endsWith(".mjpg")) return;
+        synchronized (convLock) {
+            String mp4Name = rawName.substring(0, rawName.length() - 5) + ".mp4";
+            if (PublicStore.find(appCtx, mp4Name) != null) {
+                PublicStore.delete(appCtx, rawName);
+                return;
+            }
+            File tmpIn = new File(appCtx.getCacheDir(), "conv-" + rawName);
+            File tmpOut = new File(appCtx.getCacheDir(), "conv-" + mp4Name);
+            try {
+                PublicStore.Item raw = PublicStore.find(appCtx, rawName);
+                File inner = null;
+                InputStream src = null;
+                if (raw != null) {
+                    src = PublicStore.openIn(appCtx, raw);
+                } else {
+                    inner = new File(recDir, rawName);
+                    if (inner.isFile()) src = new FileInputStream(inner);
+                }
+                if (src == null) return;
+                try (InputStream in = src; OutputStream out = new FileOutputStream(tmpIn)) {
+                    byte[] buf = new byte[65536];
+                    int n;
+                    while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                }
+                long t0 = System.currentTimeMillis();
+                boolean ok = Mp4Converter.convert(tmpIn, tmpOut, 10);
+                if (ok && tmpOut.length() > 1024) {
+                    if (PublicStore.find(appCtx, mp4Name) == null) {
+                        PublicStore.copyFile(appCtx, tmpOut, mp4Name, "video/mp4");
+                    }
+                    PublicStore.delete(appCtx, rawName);
+                    if (inner != null) inner.delete();
+                    log("converted " + rawName + " -> " + mp4Name + " (" + tmpOut.length() + " bytes, "
+                            + (System.currentTimeMillis() - t0) + " ms)");
+                } else {
+                    log("convert failed " + rawName);
+                }
+            } catch (Throwable t) {
+                log("convert error " + rawName + ": " + t);
+            } finally {
+                tmpIn.delete();
+                tmpOut.delete();
+            }
         }
     }
 

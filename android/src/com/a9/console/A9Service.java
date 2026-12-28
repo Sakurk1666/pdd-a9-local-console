@@ -67,7 +67,7 @@ public class A9Service extends Service {
         handler = new Handler(Looper.getMainLooper());
         createChannel();
         refreshNetwork();
-        client = new CameraClient(getFilesDir());
+        client = new CameraClient(this);
         web = new WebServer(client, this);
         acquireLocks();
         client.stateListener = this::updateNotification;
