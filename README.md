@@ -44,6 +44,8 @@
 ## 💡 2. 推荐方案（一句话版）
 
 > **摄像头保持自带热点、永远不接外网；一台一直插电的旧手机连上这个热点，装「A9 控制台」App 当本地服务器（固定地址 `http://192.168.9.50:8080/`）；主手机连同一个热点，浏览器打开旧手机这个地址即可。**
+>
+> 💡 上面是**局域网内**方案，不需要电脑。如果你想在宿舍/校园网之外也能看（公网访问），**必须额外准备一台常开的电脑 + 一台个人公网服务器**做中转，详见下文「🌐 方案 C：公网访问」。
 
 ```
         ┌─────────────────────────────┐
@@ -65,7 +67,7 @@
 **为什么推荐这样做**
 
 - 🔒 **摄像头零外网**：不注册账号、不连厂商云，数据不出局域网。
-- 📵 **不需要电脑**：旧手机本身就是服务器，插着电一直开着就行。
+- 📵 **局域网内不需要电脑**：旧手机本身就是服务器，插着电一直开着就行（外网访问才需要电脑 + 服务器，见方案 C）。
 - 👨‍👩‍👧‍👦 **多人/多设备能同时看**：摄像头一次只接受一个连接，所以让旧手机独占这个会话，再由旧手机把画面分发给所有浏览器。
 - 🧰 **功能全**：直播、声音、夜间模式、拍照、录像（存旧手机，可下载回放）、时间校准。
 
@@ -75,11 +77,11 @@
 
 | 功能 | 地址 / 方式 | 说明 |
 |---|---|---|
-| 网页控制台 | `http://旧手机IP:8080/` | 手机适配，可“添加到主屏幕” |
+| 网页控制台 | `http://旧手机IP:8080/` | 手机适配，可“添加到主屏幕”；带登录密码（默认 `12345678`，公网暴露前请改强口令） |
 | 实时画面 | `/stream.mjpeg` | 640×480 MJPEG，约 10fps |
 | 实时声音 | `/audio.pcm`（解码后 PCM16，8 kHz 单声道） | 来自摄像头麦克风 G.711 A-law |
-| 拍快照 | `/api/shot` → `/snapshots/<名字>` | JPEG，存在旧手机里 |
-| 录像 | `/api/record?action=start\|stop` → `/rec/<名字>` | 逐帧 JPEG 拼成的 MJPG 文件，存旧手机，可下载播放 |
+| 拍快照 | `/api/shot` → `/snapshots/<名字>` | JPEG，存旧手机，并同步到 `Download/A9Console/` |
+| 录像 | `/api/record?action=start\|stop` → `/rec/rec-*.mp4` | 停止录像后自动把 MJPG 转成 MP4（H.264），存旧手机 `Download/A9Console/`，页面可直接点下载 |
 | 夜间模式 | `/api/night?mode=enabled\|disabled\|automatic` | 摄像头红外/彩转黑控制 |
 | 摄像头时钟 | `/api/camtime`、`/api/time` | 摄像头掉电后时钟会回到 2018 年，一键校准 |
 | 状态 | `/api/status` | 在线、帧率、码率、音频是否在线、本机地址等 |
@@ -102,7 +104,10 @@ pdd-a9-local-console/
 ├─ README.md                 ← 你正在看的文件
 ├─ DESIGN.md                 ← 整体设计思路（选型、协议、踩坑、改进方向）
 ├─ docs/
-│  ├─ protocol-notes.md      ← PPRPC 协议要点整理（发现/认证/取流/控制指令）
+│  ├─ protocol-notes.md             ← PPRPC 协议要点整理（发现/认证/取流/控制指令）
+│  ├─ PUBLIC-ACCESS-REVIEW.md       ← 公网访问方案评审（实测约束、方案对比、安全风险）
+│  ├─ PUBLIC-ACCESS-DEPLOY.md       ← 公网访问通用部署手册（frp / SSH 隧道 / HTTPS 模板）
+│  ├─ PUBLIC-ACCESS-IMPLEMENTED.md  ← 已上线实施记录（SSH 反向隧道 + Nginx 子路径，已脱敏）
 │  └─ images/
 │     ├─ a9-camera.jpg       ← 产品主图
 │     ├─ pdd-listing.jpg     ← 拼多多商品页截图
@@ -115,7 +120,9 @@ pdd-a9-local-console/
 │  └─ src/com/a9/console/
 │     ├─ Pprpc.java          ← PPRPC 封包/加解密/发现/AV 解密重组
 │     ├─ CameraClient.java   ← 摄像头会话（握手、心跳、断线重连、音频缓冲、录像）
-│     ├─ WebServer.java      ← 8080 端口 HTTP 服务（页面 + 接口）
+│     ├─ PublicStore.java    ← 录像/快照写入公共目录 Download/A9Console（Android 10+ MediaStore）
+│     ├─ Mp4Converter.java   ← 停止录像后把 MJPG 转成 MP4（MediaCodec + MediaMuxer）
+│     ├─ WebServer.java      ← 8080 端口 HTTP 服务（登录鉴权 + 页面 + 接口）
 │     ├─ A9Service.java      ← 前台服务、常驻通知、WakeLock / WiFiLock
 │     ├─ MainActivity.java   ← 全屏 WebView 打开本机页面
 │     └─ BootReceiver.java   ← 开机自启
@@ -124,9 +131,11 @@ pdd-a9-local-console/
 │  ├─ console.bat            ← 双击运行（先手动连摄像头热点）
 │  └─ console_lan.bat        ← 双击运行（自动连摄像头热点）
 └─ tools/                    ← 辅助脚本
-   ├─ migrate.py             ← 通过 WifiSet(2602) 把摄像头从热点模式切到指定 Wi-Fi（配网）
+   ├─ migrate.py             ← 通过 WifiSet(2602) 把摄像头从热点模式切到指定 Wi-Fi（配网；不推荐日常用）
    ├─ app_lan_check.py       ← 模拟“第二台设备”连热点访问旧手机控制台，自检用
-   └─ set_static_ip.py       ← 用 adb 帮旧手机填静态 IP（LineageOS 界面自动点）
+   ├─ set_static_ip.py       ← 用 adb 帮旧手机填静态 IP（LineageOS 界面自动点）
+   ├─ usb_gateway.py         ← 可选：电脑 8080 → adb forward 18080 → 手机 8080 的 TCP 网关（frp 方案的旧写法）
+   └─ allow-8080.cmd         ← 可选：以管理员身份放行 Windows 防火墙 8080 入站
 ```
 
 ---
@@ -153,7 +162,7 @@ pdd-a9-local-console/
    - 应用信息 → 电池 → 不限制 / 允许后台运行
    - 插着电使用，屏幕常亮或锁屏均可（App 持有唤醒锁和 Wi-Fi 锁）
    - 重启后会自动启动（BootReceiver）
-6. **主手机看画面**：连同一个 `LLM_...` 热点，浏览器打开 `http://192.168.9.50:8080/`，菜单里“添加到主屏幕”就像一个 App。
+6. **主手机看画面**：连同一个 `LLM_...` 热点，浏览器打开 `http://192.168.9.50:8080/`，输入访问密码（**默认 `12345678`**，暴露到公网前务必改 `WebServer.java` 的 `PASSWORD` 重新构建），菜单里“添加到主屏幕”就像一个 App。录像/快照自动保存到旧手机的 `Download/A9Console/`。
 
 > App 工作时会弹一条常驻通知，内容就是访问地址（`http://192.168.9.50:8080/ · 画面在线`），地址忘了看通知即可。
 
@@ -167,6 +176,35 @@ python console.py          # Windows 可直接双击 console.bat；需要自动�
 ```
 
 浏览器打开 `http://电脑IP:8080/`。电脑版适合调试；长期运行推荐方案 A（手机更省电、不用开电脑）。
+
+### 🌐 方案 C：公网访问（进阶 · 需要电脑 + 个人服务器）
+
+> ⚠️ **先说清楚门槛**：外网看画面**不是开箱即用**，必须额外有：
+> 1. 🖥️ **一台常开电脑**（Windows 即可，USB 连着旧手机，负责 `adb forward` 并保持隧道）；
+> 2. ☁️ **一台个人公网服务器**（有公网 IP、22 端口能 SSH；只做流量中转）。
+
+为什么必须这两样：
+- 摄像头只会发本地热点（PPRPC 20190），旧手机同一时刻只能连一个 Wi-Fi、没有 SIM 卡，自己上不了外网；
+- 校园网/宿舍网普遍有客户端隔离（实测设备之间互访超时），且没有公网 IP，别的设备进不来；
+- 所以链路是：**摄像头 → 旧手机取流出网页 → USB/adb → 电脑 → 公网服务器 → 外网浏览器**。服务和画面还在手机上，电脑和服务器只是“数据线 + 中转站”。
+
+**当前已落地的实现**（不使用 frp，服务器零新增常驻进程）：
+- 电脑：`adb forward tcp:8080 tcp:8080` + Windows 自带 OpenSSH 反向隧道（`ssh -N -R 127.0.0.1:<TUNNEL_PORT>:127.0.0.1:8080 root@<服务器>`）；
+- 服务器：Nginx 在已放行端口上把 `/a9/` 反代到 `127.0.0.1:<TUNNEL_PORT>`（`sub_filter` 逐条改页面里的根路径，MJPEG 关闭缓冲）；
+- 完整配置、排障、安全注意见 [`docs/PUBLIC-ACCESS-IMPLEMENTED.md`](docs/PUBLIC-ACCESS-IMPLEMENTED.md)（已脱敏，含占位符约定）。
+
+**替代方案对照**（都绕不开“电脑或手机能出网 + 一个公网入口”）：
+
+| 方案 | 还需要什么 | 适合 |
+|---|---|---|
+| 🌐 **SSH 反向隧道 + Nginx 子路径**（已实现） | 电脑 + 服务器 22 端口；服务器已有 Nginx 站点 | 服务器端口不想多开、不想装新东西 |
+| 🔁 **frp**（frps + frpc） | 电脑 + 服务器放行 7000 和映射端口 | 服务器端口可自由开放；见 [`docs/PUBLIC-ACCESS-DEPLOY.md`](docs/PUBLIC-ACCESS-DEPLOY.md) |
+| 📶 **手机流量卡 + 手机跑隧道** | 旧手机插一张有流量的 SIM 卡，手机内跑 frpc/Termux | 不想长期开电脑（电脑零参与） |
+| 🧭 **Tailscale / Cloudflare Tunnel** | 电脑 + 同一账号 / 域名 | 不想自己配隧道，接受第三方中转（国内可用性需自测） |
+
+评审与实测数据、风险清单：[`docs/PUBLIC-ACCESS-REVIEW.md`](docs/PUBLIC-ACCESS-REVIEW.md)
+
+⚠️ 公网暴露前必做：把默认口令 `12345678` 改掉（`WebServer.java` 的 `PASSWORD`）、尽量加 HTTPS（有域名用证书，纯 IP 只能明文）、不需要远程看时直接停隧道、不要把服务器 IP/密钥/口令写进仓库。
 
 ---
 
@@ -216,7 +254,8 @@ python console.py          # Windows 可直接双击 console.bat；需要自动�
 
 ## 🛡️ 8. 安全与免责声明
 
-- 本方案的 HTTP 页面**没有登录密码**，任何连上摄像头热点的人都能打开。请保管好热点密码，不要把无关设备放进这个热点。
+- 本方案的 HTTP 页面带**登录口令**（App 默认演示口令 `12345678`，在 `android/src/com/a9/console/WebServer.java` 的 `PASSWORD` 修改后重新构建）。公网暴露前**必须**改强口令并加 HTTPS；不要把默认口令当成安全措施。
+- 如果做了公网访问（方案 C）：入口暴露在互联网上，请自行承担安全责任——建议按需开启隧道（不用时停掉）、使用强口令、配置 HTTPS，并妥善保管服务器密钥（绝不提交到仓库）。
 - 本项目仅用于**你自己拥有的设备**，不得用于偷拍、侵犯他人隐私或其他违法用途。
 - 协议知识来自公开逆向研究；修改摄像头设置（夜间模式、时钟、配网）有小概率导致会话断开，App 会自动重连。
 - 本项目与任何摄像头厂商无关，不提供、不讨论固件。
